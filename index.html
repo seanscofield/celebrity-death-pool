@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="color-scheme" content="light dark">
+  <title>Celebrity Death Pool Tracker</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="site-header">
+    <h1>☠️ Celebrity Death Pool</h1>
+    <p class="subtitle">Score = 100 − age at death. Data from Wikidata / Wikipedia.</p>
+  </header>
+
+  <main>
+    <section class="card">
+      <div class="toolbar">
+        <h2>Standings</h2>
+        <button id="refresh-btn" type="button">Refresh data</button>
+      </div>
+      <p id="status" class="status" role="status">Loading draft…</p>
+      <ol id="standings" class="standings"></ol>
+    </section>
+
+    <section class="card">
+      <h2>Celebrities</h2>
+      <div class="table-wrap">
+        <table id="celebs">
+          <thead>
+            <tr>
+              <th>Player</th>
+              <th>Celebrity</th>
+              <th>Born</th>
+              <th>Died</th>
+              <th>Age</th>
+              <th>Score</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <p>Edit <code>draft.csv</code> to change picks. Lookups are cached in your browser for 24 hours (deaths are cached permanently).</p>
+  </footer>
+
+  <script src="app.js"></script>
+</body>
+</html>
