@@ -139,6 +139,17 @@ td.num { font-variant-numeric: tabular-nums; }
 .badge.err { color: var(--muted); }
 .muted { color: var(--muted); }
 
+.celeb { display: flex; align-items: center; gap: 0.5rem; }
+.thumb {
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  object-fit: cover;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+}
+.thumb-empty { background: var(--border); }
+
 .site-footer {
   text-align: center;
   color: var(--muted);

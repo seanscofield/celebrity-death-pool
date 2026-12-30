@@ -145,6 +145,18 @@
     };
   }
 
+  // Lead image thumbnail from the enwiki page (MediaWiki pageimages, origin=*).
+  async function fetchImage(title) {
+    const url = 'https://en.wikipedia.org/w/api.php?action=query&prop=pageimages' +
+      '&pithumbsize=120&redirects=1&format=json&origin=*' +
+      '&titles=' + encodeURIComponent(title);
+    const res = await fetch(url);
+    if (!res.ok) return null;
+    const data = await res.json();
+    const page = Object.values((data.query && data.query.pages) || {})[0];
+    return (page && page.thumbnail && page.thumbnail.source) || null;
+  }
+
   /* ---------- Cache (localStorage) ---------- */
 
   function readCache() {
@@ -215,10 +227,18 @@
       let entry = cache[pick.title];
       if (force || !isFresh(entry)) {
         const wd = await fetchWikidata(pick.title);
-        entry = { qid: wd.qid, birth: wd.birth, death: wd.death, fetchedAt: wd.fetchedAt };
+        const image = entry ? entry.image : undefined; // keep an already-fetched image
+        entry = { qid: wd.qid, birth: wd.birth, death: wd.death, fetchedAt: wd.fetchedAt, image: image };
         cache[pick.title] = entry;
         writeCache(cache);
       }
+
+      if (entry.image === undefined) {
+        entry.image = await fetchImage(pick.title).catch(() => null);
+        cache[pick.title] = entry;
+        writeCache(cache);
+      }
+      result.image = entry.image;
 
       result.birth = entry.birth;
       if (!result.birth) throw new Error('No birth date on Wikidata for ' + pick.title);
@@ -265,11 +285,24 @@
       tr.appendChild(el('td', '', r.player));
 
       const nameCell = el('td');
+      const wrap = el('div', 'celeb');
+      if (r.image) {
+        const img = el('img', 'thumb');
+        img.src = r.image;
+        img.alt = '';
+        img.loading = 'lazy';
+        img.width = 40;
+        img.height = 40;
+        wrap.appendChild(img);
+      } else {
+        wrap.appendChild(el('span', 'thumb thumb-empty'));
+      }
       const link = el('a', '', r.celebrity);
       link.href = 'https://en.wikipedia.org/wiki/' + encodeURIComponent(r.title);
       link.target = '_blank';
       link.rel = 'noopener';
-      nameCell.appendChild(link);
+      wrap.appendChild(link);
+      nameCell.appendChild(wrap);
       tr.appendChild(nameCell);
 
       tr.appendChild(el('td', 'num', r.birth ? formatDate(r.birth) : '—'));
