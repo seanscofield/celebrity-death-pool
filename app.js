@@ -376,7 +376,7 @@
 
   const COLUMNS = {
     celebrity: { label: 'Celebrity', value: (r) => r.celebrity.toLowerCase() },
-    players: { label: 'Players', value: (r) => r.players.join(', ').toLowerCase() },
+    players: { label: 'Players', sortable: false, value: (r) => r.players.join(', ').toLowerCase() },
     born: { label: 'Born', value: (r) => (r.birth ? r.birth.iso : null) },
     died: { label: 'Died', value: (r) => (r.death ? r.death.iso : null) },
     age: { label: 'Age', value: (r) => r.age },
@@ -464,6 +464,11 @@
     const headRow = el('tr');
     for (const key of t.keys) {
       const th = el('th');
+      if (COLUMNS[key].sortable === false) {
+        th.textContent = COLUMNS[key].label;
+        headRow.appendChild(th);
+        continue;
+      }
       const active = sort.key === key;
       th.setAttribute('aria-sort', active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none');
       const btn = el('button', 'sort-btn', COLUMNS[key].label);
