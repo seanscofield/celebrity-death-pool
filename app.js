@@ -391,17 +391,19 @@
       el: document.getElementById('all-table'),
       keys: ['celebrity', 'players', 'born', 'died', 'age', 'score'],
       sort: { key: 'celebrity', dir: 'asc' },
+      linkNames: false,
       rows: [],
     },
     roster: {
       el: document.getElementById('player-table'),
       keys: ['celebrity', 'born', 'died', 'age', 'score'],
       sort: { key: 'score', dir: 'desc' },
+      linkNames: true,
       rows: [],
     },
   };
 
-  function celebrityNode(r) {
+  function celebrityNode(r, linkName) {
     const wrap = el('div', 'celeb');
     if (r.image) {
       const img = el('img', 'thumb');
@@ -414,12 +416,17 @@
     } else {
       wrap.appendChild(el('span', 'thumb thumb-empty'));
     }
-    // Name stays in the app and opens the celebrity's row on All celebrities.
-    const name = el('button', 'link-btn', r.celebrity);
-    name.type = 'button';
-    name.title = 'Show in All celebrities';
-    name.addEventListener('click', () => showCelebrity(r.title));
-    wrap.appendChild(name);
+    if (linkName) {
+      // On Player Rosters the name opens the celebrity's row on All celebrities.
+      const name = el('button', 'link-btn', r.celebrity);
+      name.type = 'button';
+      name.title = 'Show in All celebrities';
+      name.addEventListener('click', () => showCelebrity(r.title));
+      wrap.appendChild(name);
+    } else {
+      // Already on All celebrities, so the name is plain text.
+      wrap.appendChild(el('span', 'celeb-name', r.celebrity));
+    }
 
     // Small icon opens the Wikipedia page in a new tab.
     const wiki = el('a', 'wiki-link', '↗');
@@ -432,11 +439,11 @@
     return wrap;
   }
 
-  function makeCell(key, r) {
+  function makeCell(key, r, linkName) {
     switch (key) {
       case 'celebrity': {
         const td = el('td');
-        td.appendChild(celebrityNode(r));
+        td.appendChild(celebrityNode(r, linkName));
         return td;
       }
       case 'players': {
@@ -527,7 +534,7 @@
     for (const r of sorted) {
       const tr = el('tr');
       tr.dataset.title = r.title;
-      for (const key of t.keys) tr.appendChild(makeCell(key, r));
+      for (const key of t.keys) tr.appendChild(makeCell(key, r, t.linkNames));
       tbody.appendChild(tr);
     }
   }

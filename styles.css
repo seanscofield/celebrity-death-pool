@@ -194,6 +194,7 @@ td.num { font-variant-numeric: tabular-nums; }
 .player-heading { margin: 0.25rem 0; font-size: 1.1rem; }
 
 .wrap { white-space: normal; min-width: 180px; }
+.celeb-name { font-weight: 500; }
 .wiki-link {
   margin-left: 0.25rem;
   color: var(--muted);
