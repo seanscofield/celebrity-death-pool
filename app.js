@@ -3,7 +3,8 @@
  * Vanilla JS, no build step, no backend.
  *
  * Flow: load draft.csv -> look up each Wikipedia title on Wikidata (birth/death
- * claims P569 / P570) -> score = 100 - age at death -> render standings.
+ * claims P569 / P570) and its lead image on Wikipedia -> score = 100 - age at
+ * death -> render standings and tables.
  *
  * CORS rule: do NOT add custom headers to fetch() calls to Wikipedia/Wikidata.
  * Plain anonymous GET requests with origin=* only.
@@ -12,16 +13,90 @@
   'use strict';
 
   const CSV_URL = 'draft.csv';
-  const CACHE_KEY = 'celebDeathPool.cache.v1';
-  const LIVE_TTL_MS = 24 * 60 * 60 * 1000; // re-check living people every 24h
+  const CACHE_KEY = 'celebDeathPool.cache.v2';
+  const DAY = 24 * 60 * 60 * 1000;
+  const BIRTH_TTL = 90 * DAY;    // birth dates almost never change
+  const IMAGE_TTL = 30 * DAY;    // photos change rarely
+  const LIVING_DEATH_TTL = DAY;  // re-check living people's death status daily
+  const CONCURRENCY = 4;         // a few requests at a time, to stay polite
   const WIKIDATA_API = 'https://www.wikidata.org/w/api.php';
+  const WIKIPEDIA_API = 'https://en.wikipedia.org/w/api.php';
+  const VIEWS = ['standings', 'all', 'players'];
 
   const els = {
     status: document.getElementById('status'),
     standings: document.getElementById('standings'),
-    tbody: document.querySelector('#celebs tbody'),
     refresh: document.getElementById('refresh-btn'),
+    allTbody: document.querySelector('#all-table tbody'),
+    chips: document.getElementById('player-chips'),
+    playerTitle: document.getElementById('player-title'),
+    playerSummary: document.getElementById('player-summary'),
+    playerTbody: document.querySelector('#player-table tbody'),
+    tabs: document.querySelectorAll('.tab'),
   };
+
+  const state = {
+    picks: [],
+    results: [],
+    selectedPlayer: null,
+    view: 'standings',
+    busy: false,
+  };
+
+  /* ---------- Small helpers ---------- */
+
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+  function el(tag, className, text) {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (text !== undefined && text !== null) node.textContent = text;
+    return node;
+  }
+
+  function setStatus(text, isError) {
+    els.status.textContent = text;
+    els.status.className = 'status' + (isError ? ' error' : '');
+  }
+
+  // Run fn, retrying network errors and 429/5xx with growing delays.
+  async function withRetry(fn, attempts = 4) {
+    let lastErr;
+    for (let i = 0; i < attempts; i++) {
+      try {
+        return await fn();
+      } catch (err) {
+        lastErr = err;
+        if (err.retryable === false) break;
+        if (i < attempts - 1) await sleep(1000 * Math.pow(2, i) + Math.random() * 500);
+      }
+    }
+    throw lastErr;
+  }
+
+  async function getJSON(url) {
+    const res = await fetch(url); // plain GET, no custom headers
+    if (!res.ok) {
+      const err = new Error('HTTP ' + res.status);
+      err.retryable = res.status === 429 || res.status >= 500;
+      throw err;
+    }
+    return res.json();
+  }
+
+  // Run fn over items with at most `limit` in flight at once.
+  async function mapLimit(items, limit, fn) {
+    const out = new Array(items.length);
+    let next = 0;
+    async function worker() {
+      while (next < items.length) {
+        const i = next++;
+        out[i] = await fn(items[i], i);
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+    return out;
+  }
 
   /* ---------- CSV ---------- */
 
@@ -88,12 +163,19 @@
   }
 
   async function loadPicks() {
-    const res = await fetch(CSV_URL, { cache: 'no-cache' });
-    if (!res.ok) throw new Error('Could not load ' + CSV_URL + ' (HTTP ' + res.status + ')');
-    return parsePicks(await res.text());
+    const text = await withRetry(async () => {
+      const res = await fetch(CSV_URL, { cache: 'no-cache' });
+      if (!res.ok) {
+        const err = new Error('Could not load ' + CSV_URL + ' (HTTP ' + res.status + ')');
+        err.retryable = false;
+        throw err;
+      }
+      return res.text();
+    });
+    return parsePicks(text);
   }
 
-  /* ---------- Wikidata ---------- */
+  /* ---------- Wikidata / Wikipedia ---------- */
 
   // Wikidata time strings look like "+1937-06-01T00:00:00Z" with a precision code.
   // precision 11 = day, 10 = month, 9 = year. Missing parts are stored as 00.
@@ -119,21 +201,21 @@
     return null;
   }
 
-  // One request per celebrity: look up the Wikidata entity via its enwiki title.
+  // One request per celebrity: birth and death claims for the enwiki title.
   async function fetchWikidata(title) {
     const url = WIKIDATA_API +
       '?action=wbgetentities&sites=enwiki&props=claims&format=json&origin=*' +
       '&titles=' + encodeURIComponent(title);
 
-    const res = await fetch(url);
-    if (!res.ok) throw new Error('Wikidata HTTP ' + res.status);
-    const data = await res.json();
+    const data = await getJSON(url);
     if (data.error) throw new Error(data.error.info || 'Wikidata API error');
 
     const entities = data.entities || {};
     const qid = Object.keys(entities)[0];
     if (!qid || qid === '-1' || entities[qid].missing !== undefined) {
-      throw new Error('No Wikipedia page found for "' + title + '"');
+      const err = new Error('No Wikipedia page found for "' + title + '"');
+      err.retryable = false;
+      throw err;
     }
 
     const claims = entities[qid].claims || {};
@@ -141,23 +223,25 @@
       qid: qid,
       birth: claimDate(claims.P569),
       death: claimDate(claims.P570),
-      fetchedAt: Date.now(),
     };
   }
 
   // Lead image thumbnail from the enwiki page (MediaWiki pageimages, origin=*).
   async function fetchImage(title) {
-    const url = 'https://en.wikipedia.org/w/api.php?action=query&prop=pageimages' +
+    const url = WIKIPEDIA_API + '?action=query&prop=pageimages' +
       '&pithumbsize=120&redirects=1&format=json&origin=*' +
       '&titles=' + encodeURIComponent(title);
-    const res = await fetch(url);
-    if (!res.ok) return null;
-    const data = await res.json();
+    const data = await getJSON(url);
     const page = Object.values((data.query && data.query.pages) || {})[0];
     return (page && page.thumbnail && page.thumbnail.source) || null;
   }
 
-  /* ---------- Cache (localStorage) ---------- */
+  /* ---------- Cache (localStorage) ----------
+   * Per title: { qid, birth, birthAt, death, deathCheckedAt, imageUrl, imageAt }
+   * - birth: kept 90 days
+   * - image: kept 30 days
+   * - death: kept forever once found; living people re-checked daily
+   */
 
   function readCache() {
     try {
@@ -175,13 +259,10 @@
     }
   }
 
-  // Deaths are permanent, so cached death data never expires.
-  // Living people are re-checked after LIVE_TTL_MS.
-  function isFresh(entry) {
-    if (!entry) return false;
-    if (entry.death) return true;
-    return Date.now() - entry.fetchedAt < LIVE_TTL_MS;
-  }
+  const isBirthFresh = (entry, now) => !!entry.birthAt && now - entry.birthAt < BIRTH_TTL;
+  const isImageFresh = (entry, now) => !!entry.imageAt && now - entry.imageAt < IMAGE_TTL;
+  const isDeathFresh = (entry, now) =>
+    !!entry.death || (!!entry.deathCheckedAt && now - entry.deathCheckedAt < LIVING_DEATH_TTL);
 
   /* ---------- Date math ---------- */
 
@@ -220,25 +301,39 @@
       deathSource: null, // 'override' | 'wikidata'
       age: null,
       score: 0,
+      image: null,
       error: null,
     };
 
+    const now = Date.now();
+    const entry = cache[pick.title] || {};
+
     try {
-      let entry = cache[pick.title];
-      if (force || !isFresh(entry)) {
-        const wd = await fetchWikidata(pick.title);
-        const image = entry ? entry.image : undefined; // keep an already-fetched image
-        entry = { qid: wd.qid, birth: wd.birth, death: wd.death, fetchedAt: wd.fetchedAt, image: image };
+      // Force refresh only re-checks people who are not yet known to be dead.
+      const needsWikidata = force
+        ? !entry.death
+        : !(isBirthFresh(entry, now) && isDeathFresh(entry, now));
+
+      if (needsWikidata) {
+        const wd = await withRetry(() => fetchWikidata(pick.title));
+        entry.qid = wd.qid;
+        entry.birth = wd.birth;
+        entry.birthAt = now;
+        entry.death = wd.death;
+        entry.deathCheckedAt = now;
         cache[pick.title] = entry;
-        writeCache(cache);
       }
 
-      if (entry.image === undefined) {
-        entry.image = await fetchImage(pick.title).catch(() => null);
-        cache[pick.title] = entry;
-        writeCache(cache);
+      if (!isImageFresh(entry, now)) {
+        try {
+          entry.imageUrl = await withRetry(() => fetchImage(pick.title));
+          entry.imageAt = now;
+          cache[pick.title] = entry;
+        } catch (e) {
+          // Keep any older image and try again on the next visit.
+        }
       }
-      result.image = entry.image;
+      result.image = entry.imageUrl || null;
 
       result.birth = entry.birth;
       if (!result.birth) throw new Error('No birth date on Wikidata for ' + pick.title);
@@ -271,18 +366,19 @@
 
   /* ---------- Rendering ---------- */
 
-  function el(tag, className, text) {
-    const node = document.createElement(tag);
-    if (className) node.className = className;
-    if (text !== undefined && text !== null) node.textContent = text;
-    return node;
+  function playerNames() {
+    const names = [];
+    for (const p of state.picks) {
+      if (!names.includes(p.player)) names.push(p.player);
+    }
+    return names;
   }
 
-  function renderTable(results) {
-    els.tbody.textContent = '';
-    for (const r of results) {
+  function renderRows(tbody, rows, showPlayer) {
+    tbody.textContent = '';
+    for (const r of rows) {
       const tr = el('tr');
-      tr.appendChild(el('td', '', r.player));
+      if (showPlayer) tr.appendChild(el('td', '', r.player));
 
       const nameCell = el('td');
       const wrap = el('div', 'celeb');
@@ -329,18 +425,17 @@
       }
       tr.appendChild(scoreCell);
 
-      els.tbody.appendChild(tr);
+      tbody.appendChild(tr);
     }
   }
 
-  function renderStandings(results, picks) {
+  // Players with totals, ranked. Ties share a rank.
+  function computeStandings() {
     const players = new Map();
-    for (const p of picks) {
-      if (!players.has(p.player)) {
-        players.set(p.player, { name: p.player, total: 0, deaths: 0, celebs: [] });
-      }
+    for (const name of playerNames()) {
+      players.set(name, { name: name, total: 0, deaths: 0, celebs: [] });
     }
-    for (const r of results) {
+    for (const r of state.results) {
       const s = players.get(r.player);
       s.celebs.push(r);
       if (r.status === 'dead') {
@@ -348,18 +443,24 @@
         s.deaths++;
       }
     }
-
-    const ranked = [...players.values()].sort(
+    return [...players.values()].sort(
       (a, b) => b.total - a.total || a.name.localeCompare(b.name)
     );
+  }
 
+  function renderStandings() {
+    const ranked = computeStandings();
     els.standings.textContent = '';
     let rank = 0;
     let prevTotal = null;
     ranked.forEach((s, i) => {
-      if (s.total !== prevTotal) { rank = i + 1; prevTotal = s.total; } // ties share a rank
+      if (s.total !== prevTotal) { rank = i + 1; prevTotal = s.total; }
 
-      const li = el('li');
+      const li = el('li', 'clickable');
+      li.tabIndex = 0;
+      li.addEventListener('click', () => selectPlayer(s.name));
+      li.addEventListener('keydown', (e) => { if (e.key === 'Enter') selectPlayer(s.name); });
+
       li.appendChild(el('div', 'rank rank-' + rank, '#' + rank));
 
       const info = el('div');
@@ -377,35 +478,96 @@
     });
   }
 
-  function setStatus(text, isError) {
-    els.status.textContent = text;
-    els.status.className = 'status' + (isError ? ' error' : '');
+  function renderPlayerView() {
+    const players = playerNames();
+    if (!players.length) return;
+    if (!state.selectedPlayer || !players.includes(state.selectedPlayer)) {
+      state.selectedPlayer = players[0];
+    }
+
+    els.chips.textContent = '';
+    for (const name of players) {
+      const chip = el('button', 'chip', name);
+      chip.type = 'button';
+      chip.setAttribute('aria-pressed', String(name === state.selectedPlayer));
+      chip.addEventListener('click', () => {
+        state.selectedPlayer = name;
+        renderPlayerView();
+      });
+      els.chips.appendChild(chip);
+    }
+
+    const rows = state.results.filter((r) => r.player === state.selectedPlayer);
+    const dead = rows.filter((r) => r.status === 'dead');
+    const total = dead.reduce((sum, r) => sum + r.score, 0);
+    els.playerTitle.textContent = state.selectedPlayer;
+    els.playerSummary.textContent = total + ' points · ' + dead.length + ' of ' +
+      rows.length + ' celebrities have died';
+    renderRows(els.playerTbody, rows, false);
   }
+
+  function renderAll() {
+    renderStandings();
+    renderRows(els.allTbody, state.results, true);
+    renderPlayerView();
+  }
+
+  /* ---------- Views (tabs) ---------- */
+
+  function setView(name, updateHash) {
+    if (!VIEWS.includes(name)) name = 'standings';
+    state.view = name;
+    for (const v of VIEWS) {
+      document.getElementById('view-' + v).hidden = v !== name;
+    }
+    els.tabs.forEach((t) => t.setAttribute('aria-selected', String(t.dataset.view === name)));
+    if (updateHash) history.replaceState(null, '', '#' + name);
+  }
+
+  function selectPlayer(name) {
+    state.selectedPlayer = name;
+    renderPlayerView();
+    setView('players', true);
+  }
+
+  els.tabs.forEach((t) => t.addEventListener('click', () => setView(t.dataset.view, true)));
+  window.addEventListener('hashchange', () => setView(location.hash.slice(1), false));
 
   /* ---------- Main ---------- */
 
   async function run(force) {
+    if (state.busy) return;
+    state.busy = true;
     els.refresh.disabled = true;
-    setStatus('Loading draft and checking Wikidata…');
     try {
-      const picks = await loadPicks();
-      if (!picks.length) {
+      setStatus('Loading draft…');
+      state.picks = await loadPicks();
+      if (!state.picks.length) {
+        state.results = [];
         setStatus('draft.csv has no picks yet.', true);
         els.standings.textContent = '';
-        els.tbody.textContent = '';
+        els.allTbody.textContent = '';
         return;
       }
 
       const cache = readCache();
-      const results = await Promise.all(picks.map((p) => resolveCelebrity(p, cache, force)));
+      let done = 0;
+      setStatus('Checking celebrities… 0 / ' + state.picks.length);
+      state.results = await mapLimit(state.picks, CONCURRENCY, async (pick) => {
+        const r = await resolveCelebrity(pick, cache, force);
+        done++;
+        setStatus('Checking celebrities… ' + done + ' / ' + state.picks.length);
+        writeCache(cache);
+        return r;
+      });
+      writeCache(cache);
 
-      renderStandings(results, picks);
-      renderTable(results);
+      renderAll();
 
-      const dead = results.filter((r) => r.status === 'dead').length;
-      const errors = results.filter((r) => r.status === 'error');
+      const dead = state.results.filter((r) => r.status === 'dead').length;
+      const errors = state.results.filter((r) => r.status === 'error');
       const time = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-      let msg = 'Updated ' + time + ' · ' + dead + ' of ' + results.length + ' celebrities have died.';
+      let msg = 'Updated ' + time + ' · ' + dead + ' of ' + state.results.length + ' celebrities have died.';
       if (errors.length) {
         msg += ' ' + errors.length + ' lookup(s) failed: ' +
           errors.map((e) => e.celebrity + ' – ' + e.error).join('; ');
@@ -416,10 +578,14 @@
     } catch (err) {
       setStatus('Error: ' + (err.message || err), true);
     } finally {
+      state.busy = false;
       els.refresh.disabled = false;
     }
   }
 
   els.refresh.addEventListener('click', () => run(true));
+
+  const initial = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : 'standings';
+  setView(initial, false);
   run(false);
 })();

@@ -14,22 +14,51 @@
   </header>
 
   <main>
-    <section class="card">
-      <div class="toolbar">
-        <h2>Standings</h2>
-        <button id="refresh-btn" type="button">Refresh data</button>
-      </div>
-      <p id="status" class="status" role="status">Loading draft…</p>
+    <div class="topbar">
+      <nav class="tabs" aria-label="Views">
+        <button type="button" class="tab" data-view="standings" aria-selected="true">Standings</button>
+        <button type="button" class="tab" data-view="all" aria-selected="false">All celebrities</button>
+        <button type="button" class="tab" data-view="players" aria-selected="false">By player</button>
+      </nav>
+      <button id="refresh-btn" type="button">Refresh data</button>
+    </div>
+
+    <p id="status" class="status" role="status">Loading draft…</p>
+
+    <section id="view-standings" class="card view">
+      <h2>Standings</h2>
+      <p class="muted hint">Tap a player to see their celebrities.</p>
       <ol id="standings" class="standings"></ol>
     </section>
 
-    <section class="card">
-      <h2>Celebrities</h2>
+    <section id="view-all" class="card view" hidden>
+      <h2>All celebrities</h2>
       <div class="table-wrap">
-        <table id="celebs">
+        <table id="all-table">
           <thead>
             <tr>
               <th>Player</th>
+              <th>Celebrity</th>
+              <th>Born</th>
+              <th>Died</th>
+              <th>Age</th>
+              <th>Score</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="view-players" class="card view" hidden>
+      <h2>By player</h2>
+      <div id="player-chips" class="chips"></div>
+      <h3 id="player-title" class="player-heading"></h3>
+      <p id="player-summary" class="muted"></p>
+      <div class="table-wrap">
+        <table id="player-table">
+          <thead>
+            <tr>
               <th>Celebrity</th>
               <th>Born</th>
               <th>Died</th>
