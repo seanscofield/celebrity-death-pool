@@ -354,6 +354,9 @@
         result.score = 100 - result.age;
       } else {
         result.status = 'alive';
+        const t = new Date(now);
+        const today = new Date(Date.UTC(t.getUTCFullYear(), t.getUTCMonth(), t.getUTCDate()));
+        result.age = ageBetween(toUTCDate(result.birth.iso), today); // current age, not scored
       }
     } catch (err) {
       result.status = 'error';
@@ -426,16 +429,28 @@
         td.appendChild(celebrityNode(r));
         return td;
       }
-      case 'players':
-        return el('td', 'wrap', r.players.join(', '));
+      case 'players': {
+        const td = el('td', 'wrap');
+        r.players.forEach((name, i) => {
+          if (i > 0) td.appendChild(document.createTextNode(', '));
+          const b = el('button', 'link-btn', name);
+          b.type = 'button';
+          b.addEventListener('click', () => selectPlayer(name));
+          td.appendChild(b);
+        });
+        return td;
+      }
       case 'born':
         return el('td', 'num', r.birth ? formatDate(r.birth) : '—');
       case 'died':
         return el('td', 'num', r.death
           ? formatDate(r.death) + (r.deathSource === 'override' ? ' (manual)' : '')
           : '—');
-      case 'age':
-        return el('td', 'num', r.age !== null ? String(r.age) : '—');
+      case 'age': {
+        let text = '—';
+        if (r.age !== null) text = r.status === 'alive' ? r.age + ' (current)' : String(r.age);
+        return el('td', 'num', text);
+      }
       case 'score': {
         const td = el('td', 'num');
         if (r.status === 'dead') {
@@ -552,17 +567,34 @@
 
       const info = el('div');
       info.appendChild(el('div', 'player-name', s.name));
-      const detail = s.celebs.map((c) => {
-        if (c.status === 'dead') return c.celebrity + ' (' + c.score + ')';
-        if (c.status === 'alive') return c.celebrity + ' (alive)';
-        return c.celebrity + ' (error)';
-      }).join(' · ');
+      // Only dead celebrities score, so only they are listed here.
+      const scoring = s.celebs.filter((c) => c.status === 'dead');
+      const detail = scoring.length
+        ? scoring.map((c) => c.celebrity + ' (' + c.score + ')').join(' · ')
+        : 'No deaths yet';
       info.appendChild(el('div', 'player-detail', detail));
       li.appendChild(info);
 
       li.appendChild(el('div', 'player-score', String(s.total)));
       els.standings.appendChild(li);
     });
+  }
+
+  function ordinal(n) {
+    const mod100 = n % 100;
+    if (mod100 >= 11 && mod100 <= 13) return n + 'th';
+    const suffix = { 1: 'st', 2: 'nd', 3: 'rd' }[n % 10] || 'th';
+    return n + suffix;
+  }
+
+  // "Tied for 2nd place" or "1st place". Players with equal totals share a place.
+  function placeLabel(name) {
+    const ranked = computeStandings();
+    const player = ranked.find((s) => s.name === name);
+    if (!player) return '';
+    const place = 1 + ranked.filter((s) => s.total > player.total).length;
+    const tied = ranked.filter((s) => s.total === player.total).length > 1;
+    return (tied ? 'Tied for ' : '') + ordinal(place) + ' place';
   }
 
   function renderPlayerView() {
@@ -588,8 +620,8 @@
     const dead = rows.filter((r) => r.status === 'dead');
     const total = dead.reduce((sum, r) => sum + r.score, 0);
     els.playerTitle.textContent = state.selectedPlayer;
-    els.playerSummary.textContent = total + ' points · ' + dead.length + ' of ' +
-      rows.length + ' celebrities have died';
+    els.playerSummary.textContent = placeLabel(state.selectedPlayer) + ' · ' + total +
+      ' points · ' + dead.length + ' of ' + rows.length + ' celebrities have died';
     tables.roster.rows = rows;
     renderTable(tables.roster);
   }

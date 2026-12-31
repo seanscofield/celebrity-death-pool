@@ -194,6 +194,15 @@ td.num { font-variant-numeric: tabular-nums; }
 .player-heading { margin: 0.25rem 0; font-size: 1.1rem; }
 
 .wrap { white-space: normal; min-width: 180px; }
+.link-btn {
+  background: none;
+  border: none;
+  color: var(--accent);
+  font: inherit;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+}
 .sort-btn {
   background: none;
   border: none;
