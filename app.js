@@ -414,11 +414,21 @@
     } else {
       wrap.appendChild(el('span', 'thumb thumb-empty'));
     }
-    const link = el('a', '', r.celebrity);
-    link.href = 'https://en.wikipedia.org/wiki/' + encodeURIComponent(r.title);
-    link.target = '_blank';
-    link.rel = 'noopener';
-    wrap.appendChild(link);
+    // Name stays in the app and opens the celebrity's row on All celebrities.
+    const name = el('button', 'link-btn', r.celebrity);
+    name.type = 'button';
+    name.title = 'Show in All celebrities';
+    name.addEventListener('click', () => showCelebrity(r.title));
+    wrap.appendChild(name);
+
+    // Small icon opens the Wikipedia page in a new tab.
+    const wiki = el('a', 'wiki-link', '↗');
+    wiki.href = 'https://en.wikipedia.org/wiki/' + encodeURIComponent(r.title);
+    wiki.target = '_blank';
+    wiki.rel = 'noopener';
+    wiki.title = 'Open Wikipedia page';
+    wiki.setAttribute('aria-label', 'Open ' + r.celebrity + ' on Wikipedia');
+    wrap.appendChild(wiki);
     return wrap;
   }
 
@@ -516,6 +526,7 @@
     tbody.textContent = '';
     for (const r of sorted) {
       const tr = el('tr');
+      tr.dataset.title = r.title;
       for (const key of t.keys) tr.appendChild(makeCell(key, r));
       tbody.appendChild(tr);
     }
@@ -643,6 +654,17 @@
     }
     els.tabs.forEach((t) => t.setAttribute('aria-selected', String(t.dataset.view === name)));
     if (updateHash) history.replaceState(null, '', '#' + name);
+  }
+
+  // Opens All celebrities, scrolls to the celebrity's row and briefly highlights it.
+  function showCelebrity(title) {
+    setView('all', true);
+    const row = [...tables.all.el.querySelectorAll('tbody tr')].find((tr) => tr.dataset.title === title);
+    if (!row) return;
+    row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    row.classList.remove('flash');
+    void row.offsetWidth; // restart the animation if it is already playing
+    row.classList.add('flash');
   }
 
   function selectPlayer(name) {

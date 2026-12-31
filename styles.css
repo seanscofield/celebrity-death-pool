@@ -194,6 +194,18 @@ td.num { font-variant-numeric: tabular-nums; }
 .player-heading { margin: 0.25rem 0; font-size: 1.1rem; }
 
 .wrap { white-space: normal; min-width: 180px; }
+.wiki-link {
+  margin-left: 0.25rem;
+  color: var(--muted);
+  text-decoration: none;
+  font-size: 0.85rem;
+}
+.wiki-link:hover { color: var(--text); }
+tr.flash td { animation: flash-bg 2.2s ease-out; }
+@keyframes flash-bg {
+  from { background: rgba(192, 57, 43, 0.25); }
+  to { background: transparent; }
+}
 .link-btn {
   background: none;
   border: none;
