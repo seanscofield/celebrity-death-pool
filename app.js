@@ -27,11 +27,9 @@
     status: document.getElementById('status'),
     standings: document.getElementById('standings'),
     refresh: document.getElementById('refresh-btn'),
-    allTbody: document.querySelector('#all-table tbody'),
     chips: document.getElementById('player-chips'),
     playerTitle: document.getElementById('player-title'),
     playerSummary: document.getElementById('player-summary'),
-    playerTbody: document.querySelector('#player-table tbody'),
     tabs: document.querySelectorAll('.tab'),
   };
 
@@ -374,59 +372,143 @@
     return names;
   }
 
-  function renderRows(tbody, rows, showPlayer) {
+  /* ---------- Sortable tables ---------- */
+
+  const COLUMNS = {
+    celebrity: { label: 'Celebrity', value: (r) => r.celebrity.toLowerCase() },
+    players: { label: 'Players', value: (r) => r.players.join(', ').toLowerCase() },
+    born: { label: 'Born', value: (r) => (r.birth ? r.birth.iso : null) },
+    died: { label: 'Died', value: (r) => (r.death ? r.death.iso : null) },
+    age: { label: 'Age', value: (r) => r.age },
+    score: { label: 'Score', value: (r) => (r.status === 'dead' ? r.score : null) },
+  };
+
+  const tables = {
+    all: {
+      el: document.getElementById('all-table'),
+      keys: ['celebrity', 'players', 'born', 'died', 'age', 'score'],
+      sort: { key: 'celebrity', dir: 'asc' },
+      rows: [],
+    },
+    roster: {
+      el: document.getElementById('player-table'),
+      keys: ['celebrity', 'born', 'died', 'age', 'score'],
+      sort: { key: 'score', dir: 'desc' },
+      rows: [],
+    },
+  };
+
+  function celebrityNode(r) {
+    const wrap = el('div', 'celeb');
+    if (r.image) {
+      const img = el('img', 'thumb');
+      img.src = r.image;
+      img.alt = '';
+      img.loading = 'lazy';
+      img.width = 40;
+      img.height = 40;
+      wrap.appendChild(img);
+    } else {
+      wrap.appendChild(el('span', 'thumb thumb-empty'));
+    }
+    const link = el('a', '', r.celebrity);
+    link.href = 'https://en.wikipedia.org/wiki/' + encodeURIComponent(r.title);
+    link.target = '_blank';
+    link.rel = 'noopener';
+    wrap.appendChild(link);
+    return wrap;
+  }
+
+  function makeCell(key, r) {
+    switch (key) {
+      case 'celebrity': {
+        const td = el('td');
+        td.appendChild(celebrityNode(r));
+        return td;
+      }
+      case 'players':
+        return el('td', 'wrap', r.players.join(', '));
+      case 'born':
+        return el('td', 'num', r.birth ? formatDate(r.birth) : '—');
+      case 'died':
+        return el('td', 'num', r.death
+          ? formatDate(r.death) + (r.deathSource === 'override' ? ' (manual)' : '')
+          : '—');
+      case 'age':
+        return el('td', 'num', r.age !== null ? String(r.age) : '—');
+      case 'score': {
+        const td = el('td', 'num');
+        if (r.status === 'dead') {
+          td.textContent = String(r.score);
+        } else if (r.status === 'alive') {
+          td.appendChild(el('span', 'badge alive', 'alive'));
+        } else {
+          const badge = el('span', 'badge err', 'error');
+          badge.title = r.error || '';
+          td.appendChild(badge);
+        }
+        return td;
+      }
+      default:
+        return el('td');
+    }
+  }
+
+  // Draws a table's header (with sort buttons) and body from t.rows and t.sort.
+  function renderTable(t) {
+    const table = t.el;
+    const sort = t.sort;
+
+    const thead = table.querySelector('thead');
+    thead.textContent = '';
+    const headRow = el('tr');
+    for (const key of t.keys) {
+      const th = el('th');
+      const active = sort.key === key;
+      th.setAttribute('aria-sort', active ? (sort.dir === 'asc' ? 'ascending' : 'descending') : 'none');
+      const btn = el('button', 'sort-btn', COLUMNS[key].label);
+      btn.type = 'button';
+      btn.appendChild(el('span', 'arrow', active ? (sort.dir === 'asc' ? ' ▲' : ' ▼') : ' ↕'));
+      btn.addEventListener('click', () => {
+        t.sort = active
+          ? { key: key, dir: sort.dir === 'asc' ? 'desc' : 'asc' }
+          : { key: key, dir: 'asc' };
+        renderTable(t);
+      });
+      th.appendChild(btn);
+      headRow.appendChild(th);
+    }
+    thead.appendChild(headRow);
+
+    const value = COLUMNS[sort.key].value;
+    const sorted = [...t.rows].sort((a, b) => {
+      const x = value(a);
+      const y = value(b);
+      if (x === null && y === null) return a.celebrity.localeCompare(b.celebrity);
+      if (x === null) return 1;   // missing values always sort last
+      if (y === null) return -1;
+      let c = x < y ? -1 : x > y ? 1 : 0;
+      if (sort.dir === 'desc') c = -c;
+      return c || a.celebrity.localeCompare(b.celebrity);
+    });
+
+    const tbody = table.querySelector('tbody');
     tbody.textContent = '';
-    for (const r of rows) {
+    for (const r of sorted) {
       const tr = el('tr');
-      if (showPlayer) tr.appendChild(el('td', '', r.player));
-
-      const nameCell = el('td');
-      const wrap = el('div', 'celeb');
-      if (r.image) {
-        const img = el('img', 'thumb');
-        img.src = r.image;
-        img.alt = '';
-        img.loading = 'lazy';
-        img.width = 40;
-        img.height = 40;
-        wrap.appendChild(img);
-      } else {
-        wrap.appendChild(el('span', 'thumb thumb-empty'));
-      }
-      const link = el('a', '', r.celebrity);
-      link.href = 'https://en.wikipedia.org/wiki/' + encodeURIComponent(r.title);
-      link.target = '_blank';
-      link.rel = 'noopener';
-      wrap.appendChild(link);
-      nameCell.appendChild(wrap);
-      tr.appendChild(nameCell);
-
-      tr.appendChild(el('td', 'num', r.birth ? formatDate(r.birth) : '—'));
-
-      const diedCell = el('td', 'num');
-      if (r.death) {
-        diedCell.textContent = formatDate(r.death) + (r.deathSource === 'override' ? ' (manual)' : '');
-      } else {
-        diedCell.textContent = '—';
-      }
-      tr.appendChild(diedCell);
-
-      tr.appendChild(el('td', 'num', r.age !== null ? String(r.age) : '—'));
-
-      const scoreCell = el('td', 'num');
-      if (r.status === 'dead') {
-        scoreCell.textContent = String(r.score);
-      } else if (r.status === 'alive') {
-        scoreCell.appendChild(el('span', 'badge alive', 'alive'));
-      } else {
-        const badge = el('span', 'badge err', 'error');
-        badge.title = r.error || '';
-        scoreCell.appendChild(badge);
-      }
-      tr.appendChild(scoreCell);
-
+      for (const key of t.keys) tr.appendChild(makeCell(key, r));
       tbody.appendChild(tr);
     }
+  }
+
+  // One row per celebrity, with every player who holds them.
+  function buildCelebs() {
+    const byTitle = new Map();
+    for (const r of state.results) {
+      if (!byTitle.has(r.title)) byTitle.set(r.title, { ...r, players: [] });
+      byTitle.get(r.title).players.push(r.player);
+    }
+    return [...byTitle.values()];
   }
 
   // Players with totals, ranked. Ties share a rank.
@@ -503,12 +585,14 @@
     els.playerTitle.textContent = state.selectedPlayer;
     els.playerSummary.textContent = total + ' points · ' + dead.length + ' of ' +
       rows.length + ' celebrities have died';
-    renderRows(els.playerTbody, rows, false);
+    tables.roster.rows = rows;
+    renderTable(tables.roster);
   }
 
   function renderAll() {
     renderStandings();
-    renderRows(els.allTbody, state.results, true);
+    tables.all.rows = buildCelebs();
+    renderTable(tables.all);
     renderPlayerView();
   }
 
@@ -546,7 +630,8 @@
         state.results = [];
         setStatus('draft.csv has no picks yet.', true);
         els.standings.textContent = '';
-        els.allTbody.textContent = '';
+        tables.all.rows = [];
+        renderTable(tables.all);
         return;
       }
 
